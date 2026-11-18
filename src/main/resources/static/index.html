@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pit Wall Replay</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            font-family: "Segoe UI", system-ui, sans-serif;
+            color: #eef2f7;
+            background: #10141b;
+            --muted: #adb8c7;
+            --border: #34404e;
+            --saved: #7dc4f5;
+            --late: #ff9b74;
+        }
+
+        * { box-sizing: border-box; }
+
+        body { margin: 0; }
+
+        main {
+            width: min(68rem, 100% - 2rem);
+            margin: 0 auto;
+            padding: clamp(2rem, 7vw, 5rem) 0;
+        }
+
+        h1, h2, p { margin: 0; }
+
+        h1 {
+            font-size: clamp(2.5rem, 7vw, 4.5rem);
+            line-height: 1.05;
+            letter-spacing: -0.05em;
+        }
+
+        header > p {
+            margin-top: 0.8rem;
+            max-width: 44rem;
+            color: var(--muted);
+            line-height: 1.55;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.65rem;
+            margin-top: 1.5rem;
+        }
+
+        button {
+            min-height: 44px;
+            padding: 0.65rem 1rem;
+            border: 1px solid var(--border);
+            border-radius: 0.45rem;
+            background: #222c38;
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button.primary {
+            border-color: var(--late);
+            background: var(--late);
+            color: #19120e;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        button:focus-visible {
+            outline: 2px solid var(--saved);
+            outline-offset: 3px;
+        }
+
+        #status {
+            margin: 1rem 0 1.5rem;
+            color: var(--muted);
+            line-height: 1.45;
+        }
+
+        #status.error { color: #ffb0a0; }
+
+        .views {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 1rem;
+        }
+
+        .view {
+            padding: clamp(1rem, 3vw, 1.5rem);
+            border: 1px solid var(--border);
+            border-top: 3px solid var(--accent);
+            border-radius: 0.65rem;
+            background: #181f29;
+        }
+
+        .saved { --accent: var(--saved); }
+        .completed { --accent: var(--late); }
+
+        .view h2 { font-size: 1.15rem; }
+
+        .peak {
+            margin: 0.8rem 0 0.15rem;
+            color: var(--accent);
+            font-size: 3rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .caption, .time { color: var(--muted); }
+
+        .chart {
+            list-style: none;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.6rem;
+            margin: 1.4rem 0 0;
+            padding: 0;
+        }
+
+        .reading {
+            display: grid;
+            gap: 0.45rem;
+            text-align: center;
+            font-size: 0.9rem;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .track {
+            display: flex;
+            justify-content: center;
+            align-items: flex-end;
+            height: 7rem;
+            border-bottom: 1px solid var(--border);
+            background: repeating-linear-gradient(
+                    to top, transparent 0, transparent calc(25% - 1px),
+                    #2a3543 calc(25% - 1px), #2a3543 25%
+            );
+        }
+
+        .bar {
+            width: min(52%, 2.6rem);
+            border-radius: 0.25rem 0.25rem 0 0;
+            background: var(--accent);
+        }
+
+        @media (max-width: 600px) {
+            .views { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>Pit Wall Replay</h1>
+        <p>Record the engineer’s view, then see how a delayed braking sample changes the replay.</p>
+    </header>
+
+    <div class="actions">
+        <button id="record" type="button">Record pit call</button>
+        <button id="deliver" class="primary" type="button" disabled>Deliver late sample</button>
+    </div>
+
+    <p id="status" role="status">Record a pit call to begin.</p>
+
+    <div class="views">
+        <section class="view saved" aria-labelledby="saved-title">
+            <h2 id="saved-title">At the pit call</h2>
+            <p id="saved-peak" class="peak">—</p>
+            <p class="caption">Peak braking</p>
+            <ul id="saved-chart" class="chart" aria-label="Braking known at the pit call"></ul>
+        </section>
+
+        <section class="view completed" aria-labelledby="completed-title">
+            <h2 id="completed-title">Completed replay</h2>
+            <p id="completed-peak" class="peak">—</p>
+            <p class="caption">Peak braking</p>
+            <ul id="completed-chart" class="chart" aria-label="Braking in the completed replay"></ul>
+        </section>
+    </div>
+</main>
+
+<script>
+    const callId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const initialSamples = [
+        { id: '11111111-1111-4111-8111-111111111111', eventTimeMs: 1000, speedKph: 288, brakePercent: 0 },
+        { id: '33333333-3333-4333-8333-333333333333', eventTimeMs: 3000, speedKph: 164, brakePercent: 35 }
+    ];
+    const delayedSample = {
+        id: '22222222-2222-4222-8222-222222222222',
+        eventTimeMs: 2000,
+        speedKph: 232,
+        brakePercent: 95
+    };
+    const eventTimes = [1000, 2000, 3000];
+
+    const recordButton = document.getElementById('record');
+    const deliverButton = document.getElementById('deliver');
+    const status = document.getElementById('status');
+
+    const requestedCar = new URL(window.location.href).searchParams.get('car');
+    const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    let carId = requestedCar && uuidPattern.test(requestedCar) ? requestedCar : null;
+    let replay = null;
+    let busy = false;
+
+    function setStatus(message, error = false) {
+        status.textContent = message;
+        status.classList.toggle('error', error);
+    }
+
+    function lateSampleArrived() {
+        return replay?.completed.samples.some(sample => sample.sampleId === delayedSample.id);
+    }
+
+    function updateButtons() {
+        recordButton.disabled = busy;
+        recordButton.textContent = replay ? 'Start new demo' : 'Record pit call';
+        deliverButton.disabled = busy || !replay || lateSampleArrived();
+    }
+
+    function drawView(prefix, view) {
+        const peak = view?.peakBrakePercent;
+        document.getElementById(`${prefix}-peak`).textContent = peak == null ? '—' : `${peak}%`;
+
+        const chart = document.getElementById(`${prefix}-chart`);
+        chart.replaceChildren();
+
+        for (const eventTime of eventTimes) {
+            const sample = view?.samples.find(item => item.eventTimeMs === eventTime);
+            const reading = document.createElement('li');
+            reading.className = 'reading';
+
+            const value = document.createElement('span');
+            value.textContent = sample ? `${sample.brakePercent}%` : '—';
+            if (!sample) value.setAttribute('aria-label', 'No sample');
+
+            const track = document.createElement('div');
+            track.className = 'track';
+            track.setAttribute('aria-hidden', 'true');
+
+            if (sample) {
+                const bar = document.createElement('div');
+                bar.className = 'bar';
+                bar.style.height = `${sample.brakePercent}%`;
+                track.append(bar);
+            }
+
+            const time = document.createElement('span');
+            time.className = 'time';
+            time.textContent = `${eventTime} ms`;
+
+            reading.append(value, track, time);
+            chart.append(reading);
+        }
+    }
+
+    function draw() {
+        drawView('saved', replay?.asKnown);
+        drawView('completed', replay?.completed);
+        updateButtons();
+    }
+
+    async function request(path, options) {
+        const response = await fetch(`/api/cars/${carId}${path}`, options);
+        const body = await response.json().catch(() => null);
+        if (!response.ok) {
+            const detail = body?.detail || response.statusText;
+            throw Object.assign(new Error(`HTTP ${response.status}: ${detail}`), {
+                status: response.status
+            });
+        }
+        return body;
+    }
+
+    function put(path, body) {
+        return request(path, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+    }
+
+    function saveSample({ id, ...telemetry }) {
+        return put(`/telemetry/${id}`, telemetry);
+    }
+
+    async function loadReplay() {
+        replay = await request(`/pit-calls/${callId}/replay`);
+        draw();
+        const time = replay.pitCall.eventTimeMs;
+        setStatus(lateSampleArrived()
+            ? `Pit call at ${time} ms. The delayed sample is now in the completed replay.`
+            : `Pit call saved at ${time} ms. Deliver the late sample to update the completed replay.`);
+    }
+
+    async function run(action) {
+        busy = true;
+        updateButtons();
+        try {
+            await action();
+        } catch (error) {
+            setStatus(error.message, true);
+        } finally {
+            busy = false;
+            updateButtons();
+        }
+    }
+
+    recordButton.addEventListener('click', () => run(async () => {
+        if (replay || !carId) carId = crypto.randomUUID();
+
+        const url = new URL(window.location.href);
+        url.searchParams.set('car', carId);
+        window.history.replaceState(null, '', url);
+
+        replay = null;
+        draw();
+        setStatus('Sending telemetry and recording the pit call…');
+
+        for (const sample of initialSamples) await saveSample(sample);
+        await put(`/pit-calls/${callId}`, { eventTimeMs: 3500 });
+        await loadReplay();
+    }));
+
+    deliverButton.addEventListener('click', () => run(async () => {
+        setStatus('Delivering the late braking sample…');
+        await saveSample(delayedSample);
+        await loadReplay();
+    }));
+
+    draw();
+
+    if (carId) {
+        run(async () => {
+            setStatus('Loading the saved replay…');
+            try {
+                await loadReplay();
+            } catch (error) {
+                if (error.status !== 404) throw error;
+                setStatus('This demo has no saved pit call yet. Record one to continue.');
+            }
+        });
+    }
+</script>
+</body>
+</html>
